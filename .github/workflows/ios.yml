@@ -51,7 +51,7 @@ jobs:
 
       - name: Compiler l'archive sans signature
         run: |
-          set -euo pipefail
+          set -uo pipefail
           xcodebuild archive \
             -project Lueur.xcodeproj \
             -scheme Lueur \
@@ -64,7 +64,15 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGN_ENTITLEMENTS="" \
             DEVELOPMENT_TEAM="" \
-            -quiet
+            > "$RUNNER_TEMP/build.log" 2>&1
+          status=$?
+          if [ $status -ne 0 ]; then
+            echo "=== ERREURS DE COMPILATION ==="
+            grep -nE "error:|fatal error|The following build commands failed" "$RUNNER_TEMP/build.log" | head -80 || true
+            echo "=== FIN DU JOURNAL ==="
+            tail -25 "$RUNNER_TEMP/build.log" || true
+          fi
+          exit $status
 
       - name: Empaqueter l'IPA non signé
         run: |
@@ -83,7 +91,7 @@ jobs:
           IPA="$RUNNER_TEMP/Lueur-unsigne.ipa"
           LIST="$RUNNER_TEMP/ipa-liste.txt"
           unzip -Z1 "$IPA" > "$LIST"
-          SUSPECT=$(grep -Ei '\.(swift|m|mm|h|pbxproj|xcodeproj|xcodeworkspace|xcworkspacedata|yml|yaml|sh|md)$|(^|/)\.git' "$LIST" || true)
+          SUSPECT=$(grep -Ei '\\.(swift|m|mm|h|pbxproj|xcodeproj|xcodeworkspace|xcworkspacedata|yml|yaml|sh|md)$|(^|/)\\.git' "$LIST" || true)
           if [ -n "$SUSPECT" ]; then
             echo "::error::L'IPA contient autre chose que l'application compilée."
             echo "$SUSPECT"
