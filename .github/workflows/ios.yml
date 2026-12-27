@@ -1,0 +1,128 @@
+name: Lueur iOS — IPA non signé
+
+# Ce fichier est prévu pour le dépôt PUBLIC Fifoudu388/lueur-ios-build.
+# Il ne contient aucun code source. Il récupère le dépôt PRIVÉ Fifoudu388/lueur
+# avec le secret PRIVATE_REPO_TOKEN, puis publie l'IPA non signé dans la release
+# « ios-latest ». Sur un dépôt public, les minutes macOS de GitHub Actions sont gratuites.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lueur-ios-ipa
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Compiler l'IPA (non signé)
+    runs-on: macos-15
+    steps:
+      - name: Vérifier le secret PRIVATE_REPO_TOKEN
+        env:
+          TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          if [ -z "${TOKEN:-}" ]; then
+            echo "::error::Secret PRIVATE_REPO_TOKEN manquant. Ajoute-le dans Settings > Secrets and variables > Actions de ce dépôt public, puis relance le workflow."
+            exit 1
+          fi
+
+      - name: Récupérer le code privé Lueur
+        uses: actions/checkout@v4
+        with:
+          repository: Fifoudu388/lueur
+          ref: main
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+
+      - name: Afficher la version de Xcode
+        run: xcodebuild -version
+
+      - name: Installer XcodeGen
+        run: brew install xcodegen
+
+      - name: Générer le projet Xcode
+        run: xcodegen generate
+
+      - name: Compiler l'archive sans signature
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project Lueur.xcodeproj \
+            -scheme Lueur \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/Lueur.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            DEVELOPMENT_TEAM="" \
+            -quiet
+
+      - name: Empaqueter l'IPA non signé
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/Lueur.xcarchive/Products/Applications/Lueur.app"
+          test -d "$APP"
+          rm -rf "$RUNNER_TEMP/Payload" "$RUNNER_TEMP/Lueur-unsigne.ipa"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+          (cd "$RUNNER_TEMP" && zip -qry Lueur-unsigne.ipa Payload)
+          ls -lh "$RUNNER_TEMP/Lueur-unsigne.ipa"
+
+      - name: Vérifier que l'IPA ne contient aucun fichier source
+        run: |
+          set -euo pipefail
+          IPA="$RUNNER_TEMP/Lueur-unsigne.ipa"
+          LIST="$RUNNER_TEMP/ipa-liste.txt"
+          unzip -Z1 "$IPA" > "$LIST"
+          SUSPECT=$(grep -Ei '\.(swift|m|mm|h|pbxproj|xcodeproj|xcodeworkspace|xcworkspacedata|yml|yaml|sh|md)$|(^|/)\.git' "$LIST" || true)
+          if [ -n "$SUSPECT" ]; then
+            echo "::error::L'IPA contient autre chose que l'application compilée."
+            echo "$SUSPECT"
+            exit 1
+          fi
+          echo "Contenu de l'IPA (application compilée uniquement) :"
+          cat "$LIST"
+
+      - name: Publier l'IPA en artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lueur-unsigne-ipa
+          path: ${{ runner.temp }}/Lueur-unsigne.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publier la release ios-latest
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Télécharger l'IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: Lueur-unsigne-ipa
+          path: dist
+
+      - name: Créer ou mettre à jour la release ios-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="ios-latest"
+          NAME="Lueur iOS — dernier build"
+          NOTES="IPA non signé de Lueur pour iPhone (iOS 17+). Compilé depuis le dépôt privé Fifoudu388/lueur (build ${GITHUB_RUN_NUMBER}, commit ${GITHUB_SHA}). Importe le fichier dans SideStore : SideStore le signe avec ton compte Apple gratuit."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$NAME" --notes "$NOTES"
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$NAME" --notes "$NOTES"
+          fi
+          gh release upload "$TAG" dist/Lueur-unsigne.ipa --clobber
