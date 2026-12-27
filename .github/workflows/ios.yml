@@ -51,7 +51,7 @@ jobs:
 
       - name: Compiler l'archive sans signature
         run: |
-          set +e
+          set -euo pipefail
           xcodebuild archive \
             -project Lueur.xcodeproj \
             -scheme Lueur \
@@ -64,15 +64,7 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             CODE_SIGN_ENTITLEMENTS="" \
             DEVELOPMENT_TEAM="" \
-            > "$RUNNER_TEMP/build.log" 2>&1
-          status=$?
-          if [ $status -ne 0 ]; then
-            echo "=== ERREURS DE COMPILATION ==="
-            grep -nE "error:|fatal error|The following build commands failed" "$RUNNER_TEMP/build.log" | head -80 || true
-            echo "=== FIN DU JOURNAL ==="
-            tail -25 "$RUNNER_TEMP/build.log" || true
-          fi
-          exit $status
+            -quiet
 
       - name: Empaqueter l'IPA non signé
         run: |
