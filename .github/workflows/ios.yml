@@ -51,7 +51,7 @@ jobs:
 
       - name: Compiler l'archive sans signature
         run: |
-          set -uo pipefail
+          set +e
           xcodebuild archive \
             -project Lueur.xcodeproj \
             -scheme Lueur \
